@@ -1,0 +1,11 @@
+.venv/
+.env
+data/
+reports/
+__pycache__/
+*.png
+.superpowers/
+.pytest_cache/
+.obsidian/workspace*.json
+.obsidian/cache
+.trash/

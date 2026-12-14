@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ symbol }} {{ strategy }} bot</title>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root { --bg:#050608; --panel:#0b0d10; --panel2:#101318; --line:#1d2129; --text:#e6e6e6; --muted:#8a93a6;
+          --gold:#d4a017; --up:#2ecc71; --down:#e74c3c; --blue:#5dade2;
+          --lw:64%; --ch:62%; --gap:8px; --split:8px }
+  * { box-sizing:border-box }
+  html, body { height:100% }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;
+    height:100vh; height:100dvh; overflow:hidden; display:grid; grid-template-rows:auto auto minmax(0,1fr) }
+  .muted { color:var(--muted) } .pos { color:var(--up) } .neg { color:var(--down) }
+  button { font:inherit }
+
+  /* ---- top bar: identity + live system status */
+  header { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line);
+    min-width:0; flex-wrap:wrap }
+  h1 { margin:0; font-size:16px; color:var(--gold); white-space:nowrap }
+  .status { display:flex; gap:6px; flex-wrap:wrap; margin-left:auto; align-items:center }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:0;
+    border:1px solid var(--line); background:var(--panel); white-space:nowrap; font-size:12px }
+  .pill::before { content:""; width:8px; height:8px; border-radius:0; background:var(--muted) }
+  .pill.ok::before { background:var(--up) } .pill.warn::before { background:var(--gold) }
+  .pill.bad { border-color:var(--down); color:#ffb3ab } .pill.bad::before { background:var(--down) }
+  .pill.nodot::before { display:none }
+  .mode { font-weight:700; letter-spacing:.04em } .mode.real { background:var(--down); color:#fff; border-color:var(--down) }
+  .btn { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:0;
+    padding:4px 10px; cursor:pointer; white-space:nowrap }
+  .btn:hover { border-color:var(--muted) } .btn:focus-visible, .split:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:1px }
+  #menu[aria-expanded="true"] { border-color:var(--gold); color:var(--gold) }
+
+  /* ---- KPI strip */
+  .kpis { display:grid; gap:var(--gap); padding:var(--gap) 12px 0; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)) }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:0; padding:6px 10px; min-width:0 }
+  .card > span { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted) }
+  .card b { display:block; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .card b.sm { font-size:13px; white-space:normal }
+  .card small { display:block; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .live { color:var(--gold) }
+
+  /* ---- resizable work area: [chart / trades] | journal */
+  main { display:grid; min-height:0; padding:var(--gap) 12px 12px;
+    grid-template-columns:minmax(0,var(--lw)) var(--split) minmax(0,1fr) }
+  .col { display:grid; min-height:0; grid-template-rows:minmax(0,var(--ch)) var(--split) minmax(0,1fr) }
+  .panel { display:flex; flex-direction:column; min-height:0; min-width:0; background:var(--panel);
+    border:1px solid var(--line); border-radius:0; overflow:hidden }
+  .phead { display:flex; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid var(--line);
+    background:var(--panel2); min-width:0 }
+  .phead h2 { margin:0; font-size:13px; white-space:nowrap } .phead .count { font-size:12px }
+  .phead .legend { font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1 }
+  #jfilter { margin-left:auto; width:150px; background:var(--bg); color:var(--text); border:1px solid var(--line);
+    border-radius:0; padding:3px 8px; font:inherit; font-size:12px }
+  /* zone controls: quiet by design — muted greys, no accent colour */
+  .zctl { display:inline-flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); white-space:nowrap;
+    cursor:pointer; opacity:.7; transition:opacity .15s }
+  .zctl:hover, .zctl:focus-within { opacity:1 }
+  #zoneOpVal { width:28px; font-size:11px; font-variant-numeric:tabular-nums }
+  .sw { position:relative; width:22px; height:12px; flex:none }
+  .sw input { position:absolute; opacity:0; inset:0; width:100%; height:100%; margin:0; cursor:pointer }
+  .sw i { position:absolute; inset:0; background:var(--line); transition:background .15s; pointer-events:none }
+  .sw i::after { content:""; position:absolute; top:2px; left:2px; width:8px; height:8px;
+    background:#4a5162; transition:transform .15s, background .15s }
+  .sw input:checked + i { background:#2a2f3a } .sw input:checked + i::after { transform:translateX(10px); background:#aab1c0 }
+  .sw input:focus-visible + i { outline:1px solid var(--muted); outline-offset:1px }
+  .zctl input[type=range] { -webkit-appearance:none; appearance:none; width:70px; height:12px; margin:0;
+    background:transparent; cursor:pointer }
+  .zctl input[type=range]::-webkit-slider-runnable-track { height:2px; background:var(--line) }
+  .zctl input[type=range]::-moz-range-track { height:2px; background:var(--line) }
+  .zctl input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:8px; height:8px; margin-top:-3px;
+    background:#aab1c0; border:none }
+  .zctl input[type=range]::-moz-range-thumb { width:8px; height:8px; background:#aab1c0; border:none; border-radius:0 }
+  .zctl input[type=range]:disabled { opacity:.35; cursor:default }
+  .zctl input[type=range]:focus-visible { outline:1px solid var(--muted); outline-offset:2px }
+  .pbody { flex:1; min-height:0; overflow:auto; position:relative }
+  #chartBox { flex:1; min-height:0; position:relative }
+  #chart { position:absolute; inset:0 }
+  .empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
+    color:var(--muted); padding:16px; pointer-events:none }
+  .empty[hidden] { display:none }
+
+  .split { background:transparent; position:relative; touch-action:none; outline:none }
+  .split::after { content:""; position:absolute; border-radius:0; background:var(--line); transition:background .15s }
+  .split.v { cursor:col-resize } .split.v::after { left:3px; width:2px; top:30%; bottom:30% }
+  .split.h { cursor:row-resize } .split.h::after { top:3px; height:2px; left:30%; right:30% }
+  .split:hover::after, .split.drag::after, .split:focus-visible::after { background:var(--gold) }
+  body.dragging { user-select:none } body.dragging.v { cursor:col-resize } body.dragging.h { cursor:row-resize }
+  body.dragging iframe, body.dragging #chart { pointer-events:none }
+
+  table { width:100%; border-collapse:collapse; font-size:12px }
+  th { position:sticky; top:0; z-index:1; background:var(--panel2); color:var(--muted); font-weight:600;
+    text-transform:uppercase; font-size:11px; letter-spacing:.04em }
+  td, th { padding:4px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top }
+  td.t { white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums }
+  td.num { text-align:right; font-variant-numeric:tabular-nums } th.num { text-align:right }
+  tbody tr:hover { background:#ffffff08 }
+  .badge { padding:0 7px; border-radius:0; border:1px solid var(--line); font-size:11px; white-space:nowrap }
+  .badge.error { border-color:var(--down); color:var(--down) } .badge.opened, .badge.order { border-color:var(--blue); color:var(--blue) }
+  .badge.closed { border-color:var(--gold); color:var(--gold) }
+  .part { color:var(--muted); font-size:11px; white-space:nowrap }
+  #events td:last-child { overflow-wrap:anywhere }
+  td.empty-row { color:var(--muted); text-align:center; padding:18px 8px }
+
+  /* ---- ☰ setup status drawer */
+  #panel { position:fixed; top:0; left:0; height:100%; width:360px; max-width:100%; background:var(--panel);
+    border-right:1px solid var(--line); box-shadow:8px 0 24px #0008; padding:14px 16px; overflow-y:auto;
+    transform:translateX(-100%); transition:transform .2s ease; z-index:10 }
+  #panel.open { transform:none }
+  #panel .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px }
+  #panel .close { background:none; border:none; color:var(--muted); font-size:20px; cursor:pointer }
+  .tabs { display:flex; gap:6px; margin-bottom:12px }
+  .tabs button { flex:1; background:var(--bg); color:var(--muted); border:1px solid var(--line); border-radius:0;
+    padding:7px; cursor:pointer; font-weight:600 }
+  .tabs button.on { color:var(--gold); border-color:var(--gold) }
+  .stitle { font-weight:600; margin-bottom:8px } .sstate { font-size:12px }
+  .step { display:grid; grid-template-columns:22px 1fr; gap:2px 6px; padding:7px 0; border-bottom:1px solid var(--line) }
+  .step .d { grid-column:2; color:var(--muted); font-size:13px }
+  .step.wait b { color:var(--gold) } .step.block b { color:var(--down) } .step.done b { color:var(--up) }
+
+  /* narrow screens: stack panels, let the page scroll, no splitters */
+  @media (max-width:760px) {
+    body { height:auto; overflow:auto; display:block }
+    main, .col { display:flex; flex-direction:column; gap:var(--gap) }
+    .split, #resetLayout, .phead .legend { display:none }
+    h1 { white-space:normal; font-size:15px; flex:1 1 60% }
+    .status { margin-left:0 }
+    #chartPanel { height:360px } #tradesPanel, #journalPanel { height:420px }
+  }
+  .shotbtn { padding:1px 8px; font-size:11px }
+  #shots { background:var(--panel); color:var(--text); border:1px solid var(--line); padding:0; max-width:min(1200px, 96vw); width:96vw }
+  #shots::backdrop { background:rgba(0,0,0,.7) }
+  #shots .phead h2 { margin:0; font-size:13px }
+  #shots .pbody { padding:10px; display:grid; gap:10px; max-height:85vh; overflow:auto }
+  #shots figure { margin:0 } #shots figcaption { color:var(--muted); font-size:11px; margin-bottom:4px; text-transform:uppercase; letter-spacing:.04em }
+  #shots img { width:100%; height:auto; display:block; border:1px solid var(--line) }
+</style>
+</head>
+<body>
+<header>
+  <button id="menu" class="btn" aria-expanded="false" aria-controls="panel" title="Step-by-step setup status">☰ Setups</button>
+  <h1>{{ symbol }} · {{ strategy }}</h1>
+  <div class="status" role="status" aria-live="polite">
+    <span id="sMode" class="pill nodot mode" title="Account type">–</span>
+    <span id="sMt5" class="pill" title="MetaTrader 5 connection">MT5: connecting…</span>
+    <span id="sBot" class="pill" title="From the bot's start/stop journal events">Bot: –</span>
+    <span id="sUpd" class="pill" title="Dashboard refreshes every 3 s">Updating…</span>
+    <button id="resetLayout" class="btn" title="Restore default panel sizes">Reset layout</button>
+  </div>
+</header>
+
+<aside id="panel" aria-label="Setup status">
+  <div class="head"><b>Setup status</b><button class="close" id="pclose" title="Close (Esc)">✕</button></div>
+  <div class="tabs"><button data-tab="snr1">SNR1</button>{% if zb %}<button data-tab="zb">Zone bounce</button>{% endif %}</div>
+  <div id="pbody" class="muted">loading…</div>
+</aside>
+
+<section class="kpis" aria-label="Key numbers">
+  <div class="card"><span>Balance</span><b id="bal">–</b><small id="eq">equity –</small></div>
+  <div class="card"><span>Today's bias</span><b id="bias">–</b><small>from Gemini</small></div>
+  <div class="card"><span>PDH / PDL</span><b id="lv">–</b><small>previous day high / low</small></div>
+  <div class="card"><span>Setup state</span><b id="st" class="sm">–</b></div>
+  <div class="card"><span>Open trades</span><b id="ot" class="sm">none</b></div>
+  <div class="card"><span>Closed trades</span><b id="stats">–</b><small id="stats2">win rate · total R</small></div>
+  <div class="card"><span>Gemini API key</span><b id="gem">–</b><small id="gemd"></small></div>
+</section>
+
+<main id="work">
+  <div class="col" id="leftCol">
+    <section class="panel" id="chartPanel" aria-label="Chart">
+      <div class="phead"><h2>{{ tf }} chart</h2>
+        <span class="legend muted" title="Chart legend"><span style="color:#d4a017">━ trendline</span> · <span style="color:#ff8c00">━ locked line (setup live)</span> · <span style="color:#e74c3c">┅ resistance</span> / <span style="color:#2ecc71">┅ support</span> (bold = 3+ touches, faded = 2x) · <span style="color:#5dade2">entry</span> / SL / TP</span>
+        <span id="ov" class="muted count"></span>
+        <label class="zctl" title="Show or hide support / resistance zones"><span class="sw"><input type="checkbox" id="zoneOn" role="switch"><i></i></span>Zones</label>
+        <label class="zctl" title="Zone opacity"><input type="range" id="zoneOp" min="10" max="100" step="5" aria-label="Zone opacity"><span id="zoneOpVal" class="muted"></span></label></div>
+      <div id="chartBox"><div id="chart"></div>
+        <div id="chartMsg" class="empty" hidden>No chart data — MT5 not connected.</div></div>
+    </section>
+    <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-controls="chartPanel"
+         aria-label="Resize chart and trades" tabindex="0" title="Drag to resize · arrows to nudge · double-click to reset"></div>
+    <section class="panel" id="tradesPanel" aria-label="Closed trades">
+      <div class="phead"><h2>Trades</h2><span id="tcount" class="muted count"></span></div>
+      <div class="pbody"><table id="trades"></table></div>
+    </section>
+  </div>
+  <div class="split v" id="splitV" role="separator" aria-orientation="vertical" aria-controls="leftCol"
+       aria-label="Resize left side and journal" tabindex="0" title="Drag to resize · arrows to nudge · double-click to reset"></div>
+  <section class="panel" id="journalPanel" aria-label="Journal">
+    <div class="phead"><h2>Journal</h2><span id="jcount" class="muted count"></span>
+      <input id="jfilter" type="search" placeholder="Filter (e.g. error, zb)" aria-label="Filter journal"></div>
+    <div class="pbody" id="jbody"><table id="events"></table></div>
+  </section>
+</main>
+
+<script>
+// ---------- layout: draggable splitters, sizes saved per browser
+const LAYOUT_KEY = 'dashLayout', DEFAULTS = {lw: 64, ch: 62}, LIM = {lw: [25, 85], ch: [20, 85]};
+let layout = {...DEFAULTS};
+try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}')); } catch (e) {}
+const root = document.documentElement;
+function applyLayout(save) {
+  for (const k of ['lw', 'ch']) layout[k] = Math.min(LIM[k][1], Math.max(LIM[k][0], +layout[k] || DEFAULTS[k]));
+  root.style.setProperty('--lw', layout.lw + '%'); root.style.setProperty('--ch', layout.ch + '%');
+  document.getElementById('splitV').setAttribute('aria-valuenow', Math.round(layout.lw));
+  document.getElementById('splitH').setAttribute('aria-valuenow', Math.round(layout.ch));
+  if (save) try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) {}
+}
+function splitter(el, key, box, axis) {
+  el.setAttribute('aria-valuemin', LIM[key][0]); el.setAttribute('aria-valuemax', LIM[key][1]);
+  el.addEventListener('pointerdown', ev => {
+    ev.preventDefault(); el.setPointerCapture(ev.pointerId); el.classList.add('drag');
+    document.body.classList.add('dragging', axis === 'x' ? 'v' : 'h');
+    const move = e => {
+      const r = box();
+      layout[key] = axis === 'x' ? 100 * (e.clientX - r.left) / r.width : 100 * (e.clientY - r.top) / r.height;
+      applyLayout(false);
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.classList.remove('drag');
+      document.body.classList.remove('dragging', 'v', 'h'); applyLayout(true); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up, {once: true}); el.addEventListener('pointercancel', up, {once: true});
+  });
+  el.addEventListener('keydown', e => {
+    const step = e.shiftKey ? 10 : 2;
+    const d = {ArrowLeft: -step, ArrowUp: -step, ArrowRight: step, ArrowDown: step}[e.key];
+    if (d) { e.preventDefault(); layout[key] += d; applyLayout(true); }
+    if (e.key === 'Enter') { layout[key] = DEFAULTS[key]; applyLayout(true); }
+  });
+  el.addEventListener('dblclick', () => { layout[key] = DEFAULTS[key]; applyLayout(true); });
+}
+const work = document.getElementById('work'), leftCol = document.getElementById('leftCol');
+// the work area has 12px side padding; measure the content box so the line follows the cursor
+splitter(document.getElementById('splitV'), 'lw', () => {
+  const r = work.getBoundingClientRect(); return {left: r.left + 12, width: r.width - 24};
+}, 'x');
+splitter(document.getElementById('splitH'), 'ch', () => leftCol.getBoundingClientRect(), 'y');
+document.getElementById('resetLayout').onclick = () => {
+  layout = {...DEFAULTS}; try { localStorage.removeItem(LAYOUT_KEY); } catch (e) {} applyLayout(false);
+};
+applyLayout(false);
+
+// ---------- chart
+const chart = LightweightCharts.createChart(document.getElementById('chart'), {
+  autoSize: true,   // follows the panel when a splitter moves
+  layout:{background:{color:'#0b0d10'}, textColor:'#8a93a6'},
+  grid:{vertLines:{color:'#14171d'}, horzLines:{color:'#14171d'}}, timeScale:{timeVisible:true}});
+const candles = chart.addCandlestickSeries({upColor:'#2ecc71', downColor:'#e74c3c',
+  wickUpColor:'#2ecc71', wickDownColor:'#e74c3c', borderVisible:false});
+let lines = [];
+const tline = chart.addLineSeries({color:'#d4a017', lineWidth:2, priceLineVisible:false, lastValueVisible:true,
+  crosshairMarkerVisible:false});
+const pl = (price, color, title, style=2, width=1, label=true) => lines.push(candles.createPriceLine({price, color, title, lineStyle: style, lineWidth: width, axisLabelVisible: label}));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $ = id => document.getElementById(id);
+async function j(u){ const r = await fetch(u); if (!r.ok) throw new Error(`${u} → HTTP ${r.status}`); return r.json(); }
+const setHTML = (el, html) => { if (el._html !== html) { el.innerHTML = html; el._html = html; } };   // no flicker / lost selection
+const pill = (id, cls, text, title) => { const el = $(id); el.className = 'pill ' + cls; el.textContent = text; if (title) el.title = title; };
+const hhmm = ts => ts ? String(ts).replace('T', ' ').slice(11, 16) : '';
+const PART = {both: 'SNR1', zb: 'Zone bounce'};
+
+// ---------- S/R zone switch + opacity (saved per browser)
+let zoneView = {on: false, op: 1};   // zones hidden by default
+try { Object.assign(zoneView, JSON.parse(localStorage.getItem('zoneView2') || '{}')); } catch (e) {}
+const alphaHex = a => Math.round(255 * Math.min(1, Math.max(0, a))).toString(16).padStart(2, '0');
+function applyZoneUI(save) {
+  $('zoneOn').checked = zoneView.on; $('zoneOp').value = Math.round(zoneView.op * 100);
+  $('zoneOp').disabled = !zoneView.on; $('zoneOpVal').textContent = Math.round(zoneView.op * 100) + '%';
+  if (save) { try { localStorage.setItem('zoneView2',JSON.stringify(zoneView)); } catch (e) {} refresh(); }
+}
+$('zoneOn').addEventListener('change', e => { zoneView.on = e.target.checked; applyZoneUI(true); });
+$('zoneOp').addEventListener('input', e => { zoneView.op = e.target.value / 100; applyZoneUI(false); });
+$('zoneOp').addEventListener('change', () => applyZoneUI(true));
+applyZoneUI(false);
+
+// ---------- data refresh + system status
+let lastOk = 0, lastErr = '', events = [], busy = false, again = false;
+const fix2 = v => (v == null || isNaN(v)) ? '–' : Number(v).toFixed(2);
+const clearChart = () => {
+  lines.forEach(l => candles.removePriceLine(l)); lines = [];
+  candles.setData([]); tline.setData([]); tline.setMarkers([]); setHTML($('ov'), '');
+};
+async function refresh(){
+  if (busy) { again = true; return; }   // a slow request must not pile up overlapping refreshes
+  busy = true;
+  try {
+    const [st, tr, bars, ov] = await Promise.all([j('/api/state'), j('/api/trades'), j('/api/bars'), j('/api/overlay')]);
+    lastOk = Date.now(); lastErr = '';
+    const a = st.account;
+    if (a) {
+      pill('sMt5', 'ok', `MT5 ${a.login} @ ${a.server}`);
+      const m = $('sMode'); m.textContent = a.demo ? 'DEMO' : 'REAL MONEY'; m.className = 'pill nodot mode' + (a.demo ? '' : ' real');
+      $('bal').textContent = `${fix2(a.balance)} ${a.currency ?? ''}`;
+      $('eq').textContent = `equity ${fix2(a.equity)}`;
+    } else {
+      pill('sMt5', 'bad', 'MT5 not connected', 'Open MetaTrader 5 and log in to the HFM demo account');
+      const m = $('sMode'); m.textContent = '–'; m.className = 'pill nodot mode';
+      $('bal').textContent = '–'; $('eq').textContent = 'needs MT5';
+    }
+    const b = st.bot || {};
+    if (b.state === 'running') pill('sBot', 'ok', `Bot running · since ${hhmm(b.since)}`, `Started ${b.since}; last journal event ${b.last_event}`);
+    else if (b.state === 'stopped') pill('sBot', 'bad', `Bot stopped · ${hhmm(b.since)}`, 'Start it with start_bot.bat');
+    else if (b.state === 'down') pill('sBot', 'bad', `Bot NOT running · last seen ${String(b.last_event || '–').slice(5, 16).replace('T', ' ')}`, 'The journal says running, but run_live.py is not running (crash, closed window or PC restart). Start it with start_bot.bat');
+    else pill('sBot', 'warn', 'Bot: no start in journal');
+    $('bias').textContent = st.bias ?? '–';
+    $('lv').textContent = st.levels ? `${st.levels.pdh} / ${st.levels.pdl}` : '–';
+    const mach = Object.entries(st.machines || {});
+    setHTML($('st'), mach.map(([k, v]) => `${esc(PART[k] || k)}: <span class="${v === 'watch' || v === 'idle' ? '' : 'live'}">${esc(v)}</span>`).join('<br>') || 'idle');
+    const ots = (a && (a.open_trades || (a.open_trade ? [a.open_trade] : []))) || [];
+    setHTML($('ot'), ots.length ? ots.map(ot => `${esc(ot.type)} ${ot.volume} @ ${ot.price_open} · <span class="${ot.profit>=0?'pos':'neg'}">${fix2(ot.profit)}</span>`).join('<br>') : 'none');
+    $('ot').title = ots.map(ot => `${ot.type} ${ot.volume} @ ${ot.price_open} · SL ${ot.sl} · TP ${ot.tp}`).join('\n');
+    const s = tr.stats;
+    $('stats').textContent = `${s.trades} trades`;
+    $('stats2').textContent = `${s.win_rate}% win · ${s.total_r}R · ${s.profit}`;
+    $('tcount').textContent = tr.trades.length > 30 ? `latest 30 of ${tr.trades.length}` : `${tr.trades.length}`;
+    setHTML($('trades'), '<thead><tr><th>Time</th><th>Dir</th><th class="num">R</th><th class="num">P&amp;L</th><th>News</th><th>Chart</th></tr></thead><tbody>' +
+      (tr.trades.length ? tr.trades.slice(0, 30).map(t => `<tr><td class="t">${esc(String(t.ts || '').replace('T', ' ').slice(0, 16))}</td><td>${esc(t.direction)}</td>` +
+        `<td class="num ${t.r >= 0 ? 'pos' : 'neg'}">${esc(t.r)}</td><td class="num">${esc(t.profit)}</td><td>${esc(t.news)}</td>` +
+        `<td>${t.ticket ? `<button class="btn shotbtn" data-ticket="${esc(t.ticket)}" aria-label="Entry and exit charts of trade ${esc(t.ticket)}">View</button>` : ''}</td></tr>`).join('')
+        : '<tr><td colspan="6" class="empty-row">No closed trades yet.</td></tr>') + '</tbody>');
+    events = st.events; renderEvents();
+
+    $('chartMsg').hidden = bars.length > 0;
+    if (!bars.length && candles.data().length) clearChart();   // MT5 dropped: don't leave old candles/lines up
+    if (bars.length) {
+      const first = !candles.data().length;
+      candles.setData(bars);
+      if (first) chart.timeScale().setVisibleLogicalRange({from: bars.length - 150, to: bars.length + 5});
+      lines.forEach(l => candles.removePriceLine(l));
+      lines = [];
+      if (st.levels && st.levels.pdh != null) {
+        pl(st.levels.pdh, '#8a93a6', 'PDH', 1);
+        pl(st.levels.pdl, '#8a93a6', 'PDL', 1);
+      }
+      const last = bars[bars.length - 1].close;
+      if (ov) {
+        tline.applyOptions({color: ov.locked ? '#ff8c00' : '#d4a017', lineWidth: ov.locked ? 3 : 2});
+        tline.setData(ov.line);
+        tline.setMarkers((ov.anchors || []).map(a => ({time: a.time, position: ov.trend === 'up' ? 'belowBar' : 'aboveBar',
+          color: '#d4a017', shape: 'circle', text: 'anchor'})));
+        if (zoneView.on) ov.zones.forEach(z => {
+          const strong = z.touches >= 3;   // 3+ touches = zone bounce zones; 2x = SNR1 targets only, drawn fainter
+          const base = z.bottom > last ? '#e74c3c' : (z.top < last ? '#2ecc71' : '#d4a017');
+          const c = base + alphaHex(zoneView.op * (strong ? 1 : 0.33));
+          const name = z.bottom > last ? 'R' : (z.top < last ? 'S' : 'zone');
+          pl(z.top, c, `${name} ${z.touches}x`, strong ? 2 : 1, strong ? 2 : 1, strong);   // 2x: no axis label
+          if (z.top !== z.bottom) pl(z.bottom, c, '', strong ? 2 : 1, strong ? 2 : 1, strong);
+        });
+        setHTML($('ov'), `trend ${esc(ov.trend)}` + (ov.locked ? ` · <span class="live">setup live → ${esc(ov.side)}</span>` : '') + ` · ${ov.zones.length} zones${zoneView.on ? '' : ' (hidden)'}`);
+      } else { tline.setData([]); tline.setMarkers([]); setHTML($('ov'), ''); }
+      ots.forEach((ot, i) => {
+        const tag = ots.length > 1 ? ` ${i + 1}` : '';
+        pl(ot.price_open, '#5dade2', 'entry' + tag, 0, 2);
+        if (ot.sl) pl(ot.sl, '#e74c3c', 'SL' + tag, 0, 2);
+        if (ot.tp) pl(ot.tp, '#2ecc71', 'TP' + tag, 0, 2);
+      });
+    }
+  } catch (e) {
+    lastErr = e.message || String(e);
+  } finally { busy = false; }
+  showFreshness();
+  if (again) { again = false; refresh(); }   // e.g. zone switch flipped mid-request
+}
+function showFreshness() {
+  const age = lastOk ? Math.round((Date.now() - lastOk) / 1000) : null;
+  const at = lastOk ? new Date(lastOk).toLocaleTimeString() : '–';
+  if (lastErr && (!lastOk || age > 10)) pill('sUpd', 'bad', `Dashboard server unreachable · retrying (last ok ${at})`, lastErr);
+  else if (age !== null && age > 10) pill('sUpd', 'warn', `Stale · ${age}s since update`);
+  else if (lastOk) pill('sUpd', 'ok', `Updated ${at}`, 'Refreshes every 3 s');
+}
+
+// ---------- journal (own scroll, sticky header, filter)
+function renderEvents() {
+  const q = $('jfilter').value.trim().toLowerCase();
+  const rows = events.map(e => ({e, what: e.msg ?? e.reason ?? (e.bias ? 'bias ' + e.bias : '')}))
+    .filter(({e, what}) => !q || `${e.type} ${e.dir || ''} ${what}`.toLowerCase().includes(q));
+  $('jcount').textContent = q ? `${rows.length} of ${events.length}` : `latest ${events.length}`;
+  setHTML($('events'), '<thead><tr><th>Time</th><th>Type</th><th>Message</th></tr></thead><tbody>' +
+    (rows.length ? rows.map(({e, what}) => `<tr><td class="t" title="${esc(e.ts)}">${esc(String(e.ts || '').slice(5, 16).replace('T', ' '))}</td>` +
+      `<td><span class="badge ${esc(e.type)}">${esc(e.type)}</span></td><td>${e.dir ? `<span class="part">${esc(PART[e.dir] || e.dir)}</span> ` : ''}${esc(what)}</td></tr>`).join('')
+      : `<tr><td colspan="3" class="empty-row">${q ? 'No journal lines match the filter.' : 'No journal events yet.'}</td></tr>`) + '</tbody>');
+}
+$('jfilter').addEventListener('input', renderEvents);
+
+// ---------- Gemini key
+const GEM = {active: ['🟢 Active', '#2ecc71'], idle: ['🔵 Idle', '#5dade2'], invalid: ['🔴 Invalid', '#e74c3c'],
+             not_set: ['⚪ Not set', '#8a93a6'], unknown: ['🟡 Can\'t check', '#d4a017']};
+async function refreshGemini() {
+  try {
+    const g = await j('/api/gemini');
+    const [label, color] = GEM[g.state] || [g.state, '#8a93a6'];
+    const el = $('gem');
+    el.textContent = label; el.style.color = color;
+    const extra = [g.detail, g.bias_today ? 'today: ' + g.bias_today : '',
+                   g.last_used ? 'last used ' + g.last_used.replace('T', ' ') : ''].filter(Boolean).join(' · ');
+    $('gemd').textContent = extra; $('gemd').title = extra;
+  } catch (e) { $('gem').textContent = '–'; $('gemd').textContent = 'check failed'; }
+}
+
+// ---------- ☰ setup status panel (SNR1 / Zone bounce tabs)
+const ICON = {done: '✅', wait: '⏳', info: 'ℹ️', block: '⛔'};
+let tab = 'snr1', setups = null;
+try { tab = localStorage.getItem('setupTab') || 'snr1'; } catch (e) {}
+if (!document.querySelector(`.tabs button[data-tab="${tab}"]`)) tab = 'snr1';   // saved tab may not exist for this strategy
+const panel = $('panel'), menu = $('menu');
+function openPanel(on) {
+  panel.classList.toggle('open', on); menu.setAttribute('aria-expanded', on);
+  if (on) refreshSetups();
+}
+menu.onclick = () => openPanel(!panel.classList.contains('open'));
+$('pclose').onclick = () => openPanel(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('open')) openPanel(false); });
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  try { localStorage.setItem('setupTab', tab); } catch (e) {}
+  renderSetups();
+});
+function renderSetups() {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const d = setups && setups[tab];
+  const body = $('pbody');
+  if (!d) { body.innerHTML = '<span class="muted">No data: MT5 not connected, or this part is not running.</span>'; return; }
+  body.innerHTML = `<div class="stitle">${esc(d.title)} <span class="badge sstate">${esc(d.state)}</span></div>` +
+    d.steps.map(st => `<div class="step ${esc(st.state)}"><span>${ICON[st.state] || ''}</span>` +
+      `<b>${esc(st.label)}</b><span class="d">${esc(st.detail)}</span></div>`).join('');
+}
+async function refreshSetups() {
+  if (!panel.classList.contains('open')) return;
+  try { setups = await j('/api/setups'); } catch (e) { setups = null; }
+  renderSetups();
+}
+renderSetups();
+setInterval(refreshSetups, 5000);
+
+refresh();
+setInterval(refresh, 3000);
+setInterval(showFreshness, 1000);
+refreshGemini();
+setInterval(refreshGemini, 30000);
+</script>
+<dialog id="shots" aria-labelledby="shotsTitle">
+  <div class="phead"><h2 id="shotsTitle">Trade</h2>
+    <a id="shotsOpen" class="btn" style="margin-left:auto" target="_blank" rel="noopener">Open exit chart</a>
+    <button class="btn" id="shotsClose" aria-label="Close">Close</button></div>
+  <div class="pbody">
+    <figure><figcaption>At entry · what the bot saw</figcaption><img id="shotEntry" alt="Chart at entry"></figure>
+    <figure><figcaption>At exit</figcaption><img id="shotExit" alt="Chart at exit"></figure>
+  </div>
+</dialog>
+<script>
+document.addEventListener('click', e => {
+  const b = e.target.closest('.shotbtn');
+  if (!b) return;
+  const tk = b.dataset.ticket, d = document.getElementById('shots');
+  document.getElementById('shotsTitle').textContent = `Trade #${tk}`;
+  for (const k of ['Entry', 'Exit']) {
+    const img = document.getElementById('shot' + k);
+    img.alt = `${k} chart`;
+    img.onerror = () => { img.alt = `No ${k.toLowerCase()} chart (MT5 not connected or trade too old)`; };
+    img.removeAttribute('src');                 // don't show the previous trade's chart while this one loads
+    img.src = `/api/shot/${encodeURIComponent(tk)}/${k.toLowerCase()}.png`;
+  }
+  document.getElementById('shotsOpen').href = `/api/shot/${encodeURIComponent(tk)}/exit.png`;
+  d.showModal();
+});
+document.getElementById('shotsClose').addEventListener('click', () => document.getElementById('shots').close());
+document.getElementById('shots').addEventListener('click', e => { if (e.target.id === 'shots') e.target.close(); });
+</script>
+</body>
+</html>
